@@ -82,7 +82,7 @@ let state='idle', doneAt=0, yTop=0, yBot=0, yFin=0, armed=false, fsDone=false, m
 const GW=20, GH=28, paint=$('paint');
 
 /* Información de ayuda (dos dedos a la vez sobre la pantalla, o añade #debug a la dirección) */
-const DB={ver:'web8',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
+const DB={ver:'web9',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
 let debugOn = location.hash==='#debug';
 function render(){ dbgEl.style.display=debugOn?'block':'none'; dbgEl.textContent=Object.entries(DB).map(([k,v])=>k+': '+v).join('\n'); }
 function dbg(k,v){ DB[k]=v; if(debugOn) render(); }
@@ -124,6 +124,7 @@ async function arm(){
 
 async function run(m){
   mode=m||1; state='busy'; layout(); dbg('modo',mode===2?'efecto 2 fijado':'libre (decides tras revelar)');
+  if(mode===2){ try{ navigator.vibrate && navigator.vibrate(150); }catch(e){} }   // vibración larga: efecto 2 fijado
   rig.style.transition='none'; rig.style.transform='translateY('+yTop+'px)'; void rig.offsetWidth;
   await wait(250);
   await go(yBot,2300,'cubic-bezier(.45,.05,.35,1)');
@@ -266,6 +267,10 @@ document.addEventListener('pointerup',e=>{
   if(state==='idle'){ upAt=Date.now(); if(moved>80) toggleLang(); else if(needArm()) arm(); else run(dur>500 && moved<25 ? 2 : 1); }   // toque: decides tras revelar; pulsación larga: efecto 2 fijado
   else if(state==='shown'){            // tras revelar: un toque termina; doble toque o deslizamiento continúa con el efecto 2
     upAt=Date.now(); if(Date.now()-doneAt<600) return;
+    if(dur>600 && moved<25){      // pulsación larga: fija o desfija el efecto 2 (1 vibración larga = fijado; 2 = desfijado)
+      mode=(mode===2?1:2); dbg('modo',mode===2?'efecto 2 fijado':'libre (decides tras revelar)');
+      try{ navigator.vibrate && navigator.vibrate(mode===2?[150]:[150,100,150]); }catch(e){} return;
+    }
     if(moved>60){ clearTimeout(tapT); tapT=0; unflip(); }
     else if(moved<15){
       if(mode===2) unflip();
