@@ -78,11 +78,11 @@ function parse(s){ let best=null,bi=-1;
 const $ = id => document.getElementById(id);
 const rig=$('rig'), sway=$('sway'), card=$('card'), flip=$('flip'), nameEl=$('name'), stage=$('stage'), fimg=$('fimg'), dbgEl=$('dbg');
 const wait = ms => new Promise(r => setTimeout(r, ms));
-let state='idle', doneAt=0, yTop=0, yBot=0, yFin=0, armed=false, fsDone=false, multi=0, mode=1, downAt=0, downX=0, downY=0, moved=0, upAt=0, lastPt=null, pctx=null, cells=null, filled=0, yOut=0;
+let state='idle', doneAt=0, yTop=0, yBot=0, yFin=0, armed=false, fsDone=false, multi=0, mode=1, downAt=0, downX=0, downY=0, moved=0, upAt=0, lastPt=null, pctx=null, cells=null, filled=0, yOut=0, tapT=0;
 const GW=20, GH=28, paint=$('paint');
 
 /* Información de ayuda (dos dedos a la vez sobre la pantalla, o añade #debug a la dirección) */
-const DB={ver:'web4',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
+const DB={ver:'web5',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
 let debugOn = location.hash==='#debug';
 function render(){ dbgEl.style.display=debugOn?'block':'none'; dbgEl.textContent=Object.entries(DB).map(([k,v])=>k+': '+v).join('\n'); }
 function dbg(k,v){ DB[k]=v; if(debugOn) render(); }
@@ -123,7 +123,7 @@ async function arm(){
 }
 
 async function run(m){
-  mode=m||1; state='busy'; layout(); dbg('modo','efecto '+mode);
+  mode=m||1; state='busy'; layout(); dbg('modo',mode===2?'efecto 2 fijado':'libre (decides tras revelar)');
   rig.style.transition='none'; rig.style.transform='translateY('+yTop+'px)'; void rig.offsetWidth;
   await wait(250);
   await go(yBot,2300,'cubic-bezier(.45,.05,.35,1)');
@@ -151,7 +151,7 @@ async function flipTo(key){
   }else{ fimg.style.display='none'; nameEl.textContent=''; }
   flip.classList.add('show');
   if(src) setTimeout(()=>nameEl.classList.add('show'),650);
-  setTimeout(()=>{ state=(mode===2?'shown':'done'); doneAt=Date.now(); stopRec(); },1400);
+  setTimeout(()=>{ state='shown'; doneAt=Date.now(); stopRec(); },1400);
 }
 
 async function reveal(){
@@ -198,7 +198,7 @@ async function finishPaint(){
 }
 
 function reset(){
-  state='resetting'; stage.classList.add('out');
+  clearTimeout(tapT); tapT=0; state='resetting'; stage.classList.add('out');
   setTimeout(()=>{
     rig.style.transition='none'; rig.style.transform='translateY(-3000px)';
     card.style.visibility='hidden';
@@ -260,7 +260,16 @@ document.addEventListener('pointermove',e=>{
 document.addEventListener('pointerup',e=>{
   if(!e.isPrimary || Date.now()-multi<700) return;
   const dur=Date.now()-downAt;
-  if(state==='idle'){ upAt=Date.now(); if(needArm()) arm(); else run(e.clientX>innerWidth/2 ? 2 : 1); }   // mitad izquierda: efecto 1; mitad derecha: efecto 2
+  if(state==='idle'){ upAt=Date.now(); if(needArm()) arm(); else run(dur>500 && moved<25 ? 2 : 1); }   // toque: decides tras revelar; pulsación larga: efecto 2 fijado
+  else if(state==='shown'){            // tras revelar: un toque termina; doble toque o deslizamiento continúa con el efecto 2
+    upAt=Date.now(); if(Date.now()-doneAt<600) return;
+    if(moved>60){ clearTimeout(tapT); tapT=0; unflip(); }
+    else if(moved<15){
+      if(mode===2) unflip();
+      else if(tapT){ clearTimeout(tapT); tapT=0; unflip(); }
+      else tapT=setTimeout(()=>{ tapT=0; if(state==='shown') reset(); },300);
+    }
+  }
   else if(state==='painting'){ upAt=Date.now(); lastPt=null; if(moved<12 && dur<350 && filled/cells.length>=.25) finishPaint(); }
 });
 document.addEventListener('click',e=>{
@@ -268,7 +277,6 @@ document.addEventListener('click',e=>{
   if(Date.now()-multi<700 || Date.now()-upAt<500) return;
   if(state==='hooked') rise();
   else if(state==='ready') reveal();
-  else if(state==='shown') unflip();
   else if(state==='done' && Date.now()-doneAt>1500) reset();
 });
 document.addEventListener('contextmenu',e=>e.preventDefault());
