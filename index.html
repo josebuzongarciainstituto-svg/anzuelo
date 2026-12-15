@@ -79,11 +79,11 @@ function parse(s){ let best=null,bi=-1;
 const $ = id => document.getElementById(id);
 const rig=$('rig'), sway=$('sway'), card=$('card'), flip=$('flip'), nameEl=$('name'), stage=$('stage'), fimg=$('fimg'), dbgEl=$('dbg');
 const wait = ms => new Promise(r => setTimeout(r, ms));
-let state='idle', doneAt=0, yTop=0, yBot=0, yFin=0, armed=false, fsDone=false, multi=0, mode=1, downAt=0, downX=0, downY=0, moved=0, upAt=0, lastPt=null, pctx=null, cells=null, filled=0, yOut=0, tapT=0, sctx=null;
+let state='idle', doneAt=0, yTop=0, yBot=0, yFin=0, armed=false, fsDone=false, multi=0, mode=1, downAt=0, downX=0, downY=0, moved=0, upAt=0, lastPt=null, pctx=null, cells=null, filled=0, yOut=0, tapT=0, sctx=null, late=false;
 const GW=20, GH=28, paint=$('paint'), scratch=$('scratch');
 
 /* Información de ayuda (dos dedos a la vez sobre la pantalla, o añade #debug a la dirección) */
-const DB={ver:'web10',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
+const DB={ver:'web11',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
 let debugOn = location.hash==='#debug';
 function render(){ dbgEl.style.display=debugOn?'block':'none'; dbgEl.textContent=Object.entries(DB).map(([k,v])=>k+': '+v).join('\n'); }
 function dbg(k,v){ DB[k]=v; if(debugOn) render(); }
@@ -149,7 +149,10 @@ async function flipTo(key){
   fimg.src = known ? IMG[key] : IMG.JK; fimg.style.display='block';   // si no se reconoce la carta, sale el comodín
   try{ await fimg.decode(); }catch(e){}
   flip.classList.add('show');
-  setTimeout(()=>{ state='shown'; doneAt=Date.now(); stopRec(); },1400);
+  setTimeout(()=>{
+    if(known){ state='shown'; doneAt=Date.now(); stopRec(); }
+    else{ state='relisten'; late=true; guess=null; dfinal=''; dpart=''; startRec(); dbg('modo','recuperación: repite la carta'); }   // el micro se reabre
+  },1400);
 }
 
 async function reveal(){
@@ -203,6 +206,7 @@ async function reveal3(){
   else if(!guess && rec) await wait(600);
   const known = guess && IMG[guess];
   dbg('modo','efecto 3: comodín que se rasca'); dbg('carta', known ? guess : 'sin carta entendida');
+  if(!known){ state='ready'; flipTo(null); return; }
   fimg.src = known ? IMG[guess] : IMG.JK; fimg.style.display='block';       // la carta nombrada queda debajo
   const jk=new Image(); jk.src=IMG.JK;
   try{ await Promise.all([fimg.decode(), jk.decode()]); }catch(e){}
@@ -214,6 +218,20 @@ async function reveal3(){
   cells=new Uint8Array(GW*GH); filled=0; lastPt=null;
   flip.classList.add('show');
   setTimeout(()=>{ stopRec(); state='scratching'; },1400);
+}
+function initScratch(jk){
+  const r=card.getBoundingClientRect(), k=window.devicePixelRatio||1;
+  scratch.width=Math.round(r.width*k); scratch.height=Math.round(r.height*k);
+  sctx=scratch.getContext('2d'); sctx.globalCompositeOperation='source-over';
+  sctx.clearRect(0,0,scratch.width,scratch.height); sctx.drawImage(jk,0,0,scratch.width,scratch.height);
+  scratch.style.transition='none'; scratch.style.opacity='1'; scratch.style.display='block'; void scratch.offsetWidth; scratch.style.transition='';
+  cells=new Uint8Array(GW*GH); filled=0; lastPt=null;
+}
+function setUnder(k){ if(IMG[k]){ fimg.src=IMG[k]; dbg('carta','entendida: '+k); } }
+async function armScratch(k){      // el comodín ya está en pantalla: se cubre con un lienzo rascable y debajo queda la carta oída
+  state='arming3';
+  const jk=new Image(); jk.src=IMG.JK; try{ await jk.decode(); }catch(e){}
+  initScratch(jk); setUnder(k); state='scratching';
 }
 function mark(x,y,rad,cv){
   const cx=x/cv.width*GW, cy=y/cv.height*GH, rx=rad/cv.width*GW, ry=rad/cv.height*GH;
@@ -236,11 +254,11 @@ function scratchStroke(e,first){
 async function finishScratch(){
   if(state!=='scratching') return; state='finishing';
   scratch.style.opacity='0'; await wait(700);
-  state='done'; doneAt=Date.now();
+  state='shown'; doneAt=Date.now();
 }
 
 function reset(){
-  clearTimeout(tapT); tapT=0; state='resetting'; stage.classList.add('out');
+  clearTimeout(tapT); tapT=0; clearTimeout(stopT); stopRec(); late=false; state='resetting'; stage.classList.add('out');
   setTimeout(()=>{
     rig.style.transition='none'; rig.style.transform='translateY(-3000px)';
     card.style.visibility='hidden';
@@ -264,7 +282,10 @@ function toggleLang(){   // deslizar el dedo sobre la pantalla negra: 1 vibraci�
   dbg('idioma',LANG[lang].txt); try{ navigator.vibrate && navigator.vibrate(lang==='ca'?[35,70,35]:[35]); }catch(e){}
 }
 let stopT=0, dfinal='', dpart='';
-function found(k){ guess=k; dbg('carta','entendida: '+k); clearTimeout(stopT); stopT=setTimeout(stopRec,1200); }   // apaga el micro poco después de entender la carta
+function found(k){
+  guess=k; dbg('carta','entendida: '+k); clearTimeout(stopT); stopT=setTimeout(stopRec,1200);   // apaga el micro poco después de entender la carta
+  if(state==='relisten') armScratch(k); else if(state==='scratching' && late) setUnder(k);
+}
 function hear(t){ const s=norm(t||''); if(!s.trim()) return; dbg('voz','oído → '+s.slice(-90)); const k=parse(s); if(k) found(k); }
 (async()=>{ try{
   dbg('dictado', window.claude ? 'plataforma cargada, consultando…' : 'no aplica (fuera de Claude)');
@@ -327,6 +348,7 @@ document.addEventListener('pointerup',e=>{
   else if(state==='ready'){            // deslizamiento o pulsación larga al revelar: efecto 3 (el comodín que se rasca)
     if(moved>60 || (dur>600 && moved<25)){ upAt=Date.now(); reveal3(); }
   }
+  else if(state==='relisten'){ if(dur>600 && moved<25){ upAt=Date.now(); reset(); } }   // pulsación larga: abandonar
   else if(state==='scratching'){ upAt=Date.now(); lastPt=null; if(moved<12 && dur<350 && filled/cells.length>=.25) finishScratch(); }
   else if(state==='painting'){ upAt=Date.now(); lastPt=null; if(moved<12 && dur<350 && filled/cells.length>=.25) finishPaint(); }
 });
@@ -335,6 +357,7 @@ document.addEventListener('click',e=>{
   if(Date.now()-multi<700 || Date.now()-upAt<500) return;
   if(state==='hooked') rise();
   else if(state==='ready') reveal();
+  else if(state==='relisten' && !(dict&&dict.active()) && !rec) startRec();   // si el micro no se reabrió, un toque lo reabre
   else if(state==='done' && Date.now()-doneAt>1500) reset();
 });
 document.addEventListener('contextmenu',e=>e.preventDefault());
