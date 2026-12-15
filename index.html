@@ -36,6 +36,21 @@ body{margin:0;height:100%;background:var(--bg);overflow:hidden;overscroll-behavi
 #hook{position:absolute;left:calc(var(--hw) / -2);top:0;width:var(--hw);height:var(--hh);overflow:visible;filter:drop-shadow(0 0 5px rgba(255,255,255,.3))}
 #name{display:none;position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 5vh);text-align:center;opacity:0;transform:translateY(8px);transition:opacity .9s,transform .9s;font:italic 600 clamp(26px,8vw,44px)/1.1 Georgia,"Times New Roman",serif;letter-spacing:.03em;color:var(--name)}
 #name.show{opacity:1;transform:none}
+#setup{display:none;position:absolute;inset:0;z-index:10;background:#0b0b0d;color:#eceff4;overflow:auto;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#setup .box{padding:calc(env(safe-area-inset-top,0px) + 14px) 16px calc(env(safe-area-inset-bottom,0px) + 14px);max-width:520px;margin:0 auto}
+#setup h2{margin:0 0 8px;font-size:20px}
+#sprev{display:flex;align-items:center;gap:14px;min-height:96px}
+#simg{width:68px;height:95px;object-fit:fill;border-radius:5px;visibility:hidden}
+#sname{font-size:17px;color:#cfd6de}
+#setup .grid{display:grid;gap:6px;margin:10px 0}
+#setup .grid.r{grid-template-columns:repeat(7,1fr)}
+#setup .grid.s{grid-template-columns:repeat(4,1fr)}
+#setup button{min-height:48px;border:1px solid #3a3f4a;border-radius:10px;background:#1b1e25;color:#eceff4;font:600 18px system-ui,sans-serif}
+#setup .grid.s button{font-size:26px}
+#setup button.sel{background:#2d5bd6;border-color:#8aa4ff}
+#setup .row{display:flex;gap:8px;margin-top:12px}
+#setup .row button{flex:1}
+#setup p{color:#9aa3b2;font-size:14px;margin:12px 0 0}
 #dbg{display:none;position:absolute;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 6px);font:12px/1.35 monospace;color:#6c6;white-space:pre-wrap;word-break:break-word;pointer-events:none;z-index:5}
 </style>
 </head>
@@ -58,6 +73,14 @@ body{margin:0;height:100%;background:var(--bg);overflow:hidden;overscroll-behavi
     </div>
   </div>
   <div id="name"></div>
+  <div id="setup"><div class="box">
+    <h2>Carta forzada</h2>
+    <div id="sprev"><img id="simg" alt=""><div id="sname"></div></div>
+    <div class="grid r" id="ranks"></div>
+    <div class="grid s" id="suits"></div>
+    <div class="row"><button id="ssave">Guardar</button><button id="sclear">Quitar</button><button id="sclose">Cerrar</button></div>
+    <p>Para lanzar la rutina con esta carta: desliza el dedo hacia arriba sobre la pantalla negra. No usa micrófono.</p>
+  </div></div>
   <div id="dbg"></div>
 </div>
 <script>
@@ -83,11 +106,15 @@ let state='idle', doneAt=0, yTop=0, yBot=0, yFin=0, armed=false, fsDone=false, m
 const GW=20, GH=28, paint=$('paint'), scratch=$('scratch');
 
 /* Información de ayuda (dos dedos a la vez sobre la pantalla, o añade #debug a la dirección) */
-const DB={ver:'web11',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
+const DB={ver:'web12',dictado:'comprobando…',mic:'?',voz:'',carta:'',error:''};
 let debugOn = location.hash==='#debug';
 function render(){ dbgEl.style.display=debugOn?'block':'none'; dbgEl.textContent=Object.entries(DB).map(([k,v])=>k+': '+v).join('\n'); }
 function dbg(k,v){ DB[k]=v; if(debugOn) render(); }
-addEventListener('touchstart',e=>{ if(e.touches.length===2){ multi=Date.now(); debugOn=!debugOn; render(); } },{passive:true});
+let dbgT=0;
+addEventListener('touchstart',e=>{
+  if(e.touches.length===2){ multi=Date.now(); clearTimeout(dbgT); dbgT=setTimeout(()=>{ debugOn=!debugOn; render(); },180); }
+  else if(e.touches.length===3){ multi=Date.now(); clearTimeout(dbgT); openSetup(); }      // 3 dedos: panel de la carta forzada
+},{passive:true});
 
 function layout(){
   const W=innerWidth, H=innerHeight;
@@ -123,8 +150,8 @@ async function arm(){
   armed=true; state='idle';
 }
 
-async function run(m){
-  mode=m||1; state='busy'; layout(); dbg('modo',mode===2?'efecto 2 fijado':'libre (decides tras revelar)');
+async function run(m,f){
+  forced=!!f; mode=m||1; state='busy'; layout(); dbg('modo',forced?'carta forzada '+forcedKey+' (sin micrófono)':(mode===2?'efecto 2 fijado':'libre (decides tras revelar)'));
   if(mode===2){ try{ navigator.vibrate && navigator.vibrate(150); }catch(e){} }   // vibración larga: efecto 2 fijado
   rig.style.transition='none'; rig.style.transform='translateY('+yTop+'px)'; void rig.offsetWidth;
   await wait(250);
@@ -133,7 +160,7 @@ async function run(m){
 }
 
 async function rise(){
-  state='rising'; guess=null; dfinal=''; dpart=''; clearTimeout(stopT); startRec();
+  state='rising'; guess=forced?forcedKey:null; dfinal=''; dpart=''; clearTimeout(stopT); if(!forced) startRec();
   await go(yBot-9,170,'ease-out'); await go(yBot+3,120,'ease-in'); await go(yBot-5,150,'ease-out');
   await wait(200);
   card.style.visibility='visible';
@@ -219,6 +246,40 @@ async function reveal3(){
   flip.classList.add('show');
   setTimeout(()=>{ stopRec(); state='scratching'; },1400);
 }
+/* Carta forzada: se elige de antemano en el panel de ajustes (3 dedos sobre la pantalla negra); la rutina no usa el micrófono. */
+const FK='anzuelo_forzada', setupEl=$('setup');
+const RANKLIST=['A','2','3','4','5','6','7','8','9','10','J','Q','K'], SUITLIST=[['C','♣'],['D','♦'],['H','♥'],['S','♠']];
+let forcedKey=null, forced=false, selR=null, selS=null;
+try{ forcedKey=localStorage.getItem(FK)||null; if(forcedKey && !IMG[forcedKey]) forcedKey=null; }catch(e){}
+dbg('forzada',forcedKey||'ninguna');
+function buildSetup(){
+  const rk=$('ranks'), su=$('suits'); rk.innerHTML=''; su.innerHTML='';
+  RANKLIST.forEach(r=>{ const b=document.createElement('button'); b.textContent=r; b.dataset.v=r; b.onclick=()=>{ selR=r; refreshSetup(); }; rk.appendChild(b); });
+  SUITLIST.forEach(([s,sym])=>{ const b=document.createElement('button'); b.textContent=sym; b.dataset.v=s; if(s==='D'||s==='H') b.style.color='#ff6b6b'; b.onclick=()=>{ selS=s; refreshSetup(); }; su.appendChild(b); });
+}
+function refreshSetup(){
+  [...$('ranks').children].forEach(b=>b.classList.toggle('sel',b.dataset.v===selR));
+  [...$('suits').children].forEach(b=>b.classList.toggle('sel',b.dataset.v===selS));
+  const k=(selR&&selS)?selR+selS:null, ok=k&&IMG[k];
+  $('simg').style.visibility=ok?'visible':'hidden'; if(ok) $('simg').src=IMG[k];
+  $('sname').textContent = ok ? RN[selR]+' de '+SN[selS] : (forcedKey ? 'Guardada: '+RN[forcedKey.slice(0,-1)]+' de '+SN[forcedKey.slice(-1)] : 'Elige valor y palo');
+}
+function openSetup(){
+  if(state!=='idle') return; state='setup';
+  selR=forcedKey?forcedKey.slice(0,-1):null; selS=forcedKey?forcedKey.slice(-1):null;
+  buildSetup(); refreshSetup(); setupEl.style.display='block';
+}
+function closeSetup(){ setupEl.style.display='none'; upAt=Date.now(); state='idle'; dbg('forzada',forcedKey||'ninguna'); }
+$('ssave').onclick=()=>{ if(selR&&selS){ forcedKey=selR+selS; try{ localStorage.setItem(FK,forcedKey); }catch(e){} closeSetup(); } };
+$('sclear').onclick=()=>{ forcedKey=null; try{ localStorage.removeItem(FK); }catch(e){} closeSetup(); };
+$('sclose').onclick=closeSetup;
+function runForced(){      // deslizar hacia arriba sobre la pantalla negra
+  if(!forcedKey){ try{ navigator.vibrate && navigator.vibrate([60,60,60,60,60]); }catch(e){} dbg('forzada','no hay carta forzada: ábrela con 3 dedos'); return; }
+  if(needArm()){ arm(); return; }
+  run(2,true);
+}
+if(location.hash==='#forzada') openSetup();
+
 function initScratch(jk){
   const r=card.getBoundingClientRect(), k=window.devicePixelRatio||1;
   scratch.width=Math.round(r.width*k); scratch.height=Math.round(r.height*k);
@@ -258,7 +319,7 @@ async function finishScratch(){
 }
 
 function reset(){
-  clearTimeout(tapT); tapT=0; clearTimeout(stopT); stopRec(); late=false; state='resetting'; stage.classList.add('out');
+  clearTimeout(tapT); tapT=0; clearTimeout(stopT); stopRec(); late=false; forced=false; state='resetting'; stage.classList.add('out');
   setTimeout(()=>{
     rig.style.transition='none'; rig.style.transform='translateY(-3000px)';
     card.style.visibility='hidden';
@@ -331,10 +392,12 @@ document.addEventListener('pointermove',e=>{
 document.addEventListener('pointerup',e=>{
   if(!e.isPrimary || Date.now()-multi<700) return;
   const dur=Date.now()-downAt;
-  if(state==='idle'){ upAt=Date.now(); if(moved>80) toggleLang(); else if(needArm()) arm(); else run(dur>500 && moved<25 ? 2 : 1); }   // toque: decides tras revelar; pulsación larga: efecto 2 fijado
+  if(state==='idle'){ upAt=Date.now(); const dx=e.clientX-downX, dy=e.clientY-downY;
+    if(moved>80){ if(dy<-80 && Math.abs(dy)>Math.abs(dx)) runForced(); else if(Math.abs(dx)>=Math.abs(dy)) toggleLang(); }   // arriba: carta forzada; lados: idioma
+    else if(needArm()) arm(); else run(dur>500 && moved<25 ? 2 : 1); }   // toque: decides tras revelar; pulsación larga: efecto 2 fijado
   else if(state==='shown'){            // tras revelar: un toque termina; doble toque o deslizamiento continúa con el efecto 2
     upAt=Date.now(); if(Date.now()-doneAt<600) return;
-    if(dur>600 && moved<25){      // pulsación larga: fija o desfija el efecto 2 (1 vibración larga = fijado; 2 = desfijado)
+    if(dur>600 && moved<25 && !forced){      // pulsación larga: fija o desfija el efecto 2 (1 vibración larga = fijado; 2 = desfijado)
       mode=(mode===2?1:2); dbg('modo',mode===2?'efecto 2 fijado':'libre (decides tras revelar)');
       try{ navigator.vibrate && navigator.vibrate(mode===2?[150]:[150,100,150]); }catch(e){} return;
     }
